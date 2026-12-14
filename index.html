@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Cover Studio</title>
+<style>
+  :root { --bg:#0f1115; --card:#181b22; --line:#2a2f3a; --text:#e8eaf0; --muted:#8a91a3; --accent:#ff5c8a; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width:560px; margin:0 auto; padding:32px 18px 64px; }
+  h1 { font-size:28px; margin:0 0 4px; }
+  .sub { color:var(--muted); margin:0 0 24px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px; margin-bottom:16px; }
+  label { display:block; font-size:14px; color:var(--muted); margin:14px 0 6px; }
+  label:first-child { margin-top:0; }
+  input[type=text], select { width:100%; padding:10px 12px; border-radius:10px; border:1px solid var(--line); background:#0f1115; color:var(--text); font:inherit; }
+  input[type=file] { width:100%; color:var(--muted); }
+  input[type=range] { width:100%; accent-color:var(--accent); }
+  .row { display:flex; gap:8px; }
+  .row > * { flex:1; }
+  button { width:100%; padding:13px; border:0; border-radius:10px; background:var(--accent); color:#fff; font:600 16px system-ui; cursor:pointer; margin-top:18px; }
+  button:disabled { opacity:.5; cursor:wait; }
+  button.ghost { background:transparent; border:1px solid var(--line); color:var(--text); margin-top:8px; font-weight:500; }
+  .status { margin-top:12px; font-size:14px; color:var(--muted); min-height:1.5em; }
+  .status.err { color:#ff7a7a; }
+  .status.ok { color:#6fdc9c; }
+  audio { width:100%; margin-top:10px; }
+  a.dl { color:var(--accent); font-size:14px; }
+  details summary { cursor:pointer; color:var(--muted); font-size:14px; }
+  .val { float:right; color:var(--text); }
+</style>
+</head>
+<body>
+<main>
+  <h1>🎤 Cover Studio</h1>
+  <p class="sub">AI parodie písniček. Výpočet běží na mém domácím PC.</p>
+
+  <div class="card" id="setup">
+    <label for="backend">Adresa domácího PC</label>
+    <input type="text" id="backend" placeholder="https://muj-pc.tailxxxx.ts.net">
+    <button class="ghost" id="connect">Připojit</button>
+    <div class="status" id="connStatus"></div>
+  </div>
+
+  <div class="card">
+    <label for="file">Písnička (MP3/WAV)</label>
+    <input type="file" id="file" accept="audio/*">
+
+    <label for="model">Hlas</label>
+    <select id="model"><option value="">— nejdřív se připoj —</option></select>
+
+    <label for="pitch">Posun výšky <span class="val" id="pitchVal">0</span></label>
+    <input type="range" id="pitch" min="-12" max="12" step="1" value="0">
+
+    <details>
+      <summary>Pokročilé</summary>
+      <label for="index_rate">Podobnost barvy hlasu <span class="val" id="index_rateVal">0.5</span></label>
+      <input type="range" id="index_rate" min="0" max="1" step="0.05" value="0.5">
+      <label for="vocal_db">Hlasitost zpěvu (dB) <span class="val" id="vocal_dbVal">0</span></label>
+      <input type="range" id="vocal_db" min="-10" max="10" step="0.5" value="0">
+      <label for="inst_db">Hlasitost hudby (dB) <span class="val" id="inst_dbVal">0</span></label>
+      <input type="range" id="inst_db" min="-10" max="10" step="0.5" value="0">
+    </details>
+
+    <button id="go">Přezpívat</button>
+    <div class="status" id="status"></div>
+    <div id="result"></div>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const backendInput = $("backend");
+backendInput.value = localStorage.getItem("backend") || "";
+
+for (const id of ["pitch", "index_rate", "vocal_db", "inst_db"]) {
+  $(id).addEventListener("input", () => $(id + "Val").textContent = $(id).value);
+}
+
+function base() { return backendInput.value.trim().replace(/\/+$/, ""); }
+
+function setStatus(el, text, cls = "") { el.textContent = text; el.className = "status " + cls; }
+
+async function connect() {
+  const url = base();
+  if (!url) return setStatus($("connStatus"), "Zadej adresu.", "err");
+  localStorage.setItem("backend", url);
+  setStatus($("connStatus"), "Připojuji…");
+  try {
+    const r = await fetch(url + "/api/models");
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const { models } = await r.json();
+    $("model").innerHTML = models.length
+      ? models.map(m => `<option>${m.replace(/[<>&]/g, "")}</option>`).join("")
+      : '<option value="">— ve složce models/ nic není —</option>';
+    setStatus($("connStatus"), `Připojeno · ${models.length} hlas(ů)`, "ok");
+  } catch (e) {
+    setStatus($("connStatus"), "Nedostupné. Běží PC, aplikace a Tailscale? (" + e.message + ")", "err");
+  }
+}
+$("connect").addEventListener("click", connect);
+if (backendInput.value) connect();
+
+$("go").addEventListener("click", async () => {
+  const file = $("file").files[0];
+  const status = $("status");
+  if (!file) return setStatus(status, "Vyber písničku.", "err");
+  if (!$("model").value) return setStatus(status, "Vyber hlas.", "err");
+
+  const fd = new FormData();
+  fd.append("file", file);
+  fd.append("model", $("model").value);
+  for (const id of ["pitch", "index_rate", "vocal_db", "inst_db"]) fd.append(id, $(id).value);
+
+  $("go").disabled = true;
+  $("result").innerHTML = "";
+  const t0 = Date.now();
+  const timer = setInterval(() => setStatus(status, `Pracuju… ${Math.round((Date.now() - t0) / 1000)} s (obvykle 1–3 min)`), 1000);
+  try {
+    const r = await fetch(base() + "/api/cover", { method: "POST", body: fd });
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({}));
+      throw new Error(err.detail || "HTTP " + r.status);
+    }
+    const blob = await r.blob();
+    const url = URL.createObjectURL(blob);
+    const name = (r.headers.get("content-disposition") || "").match(/filename="?([^"]+)"?/)?.[1] || "cover.mp3";
+    $("result").innerHTML = `<audio controls src="${url}"></audio><a class="dl" href="${url}" download="${name}">Stáhnout MP3</a>`;
+    setStatus(status, "Hotovo.", "ok");
+  } catch (e) {
+    setStatus(status, "Chyba: " + e.message, "err");
+  } finally {
+    clearInterval(timer);
+    $("go").disabled = false;
+  }
+});
+</script>
+</body>
+</html>
